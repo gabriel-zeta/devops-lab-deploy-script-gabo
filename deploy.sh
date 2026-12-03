@@ -62,22 +62,57 @@ fi
 #       Then log a line, for example: deploy v1.1.0 (previous: v1.0.0)
 #       If previous is the same as VERSION and the app is healthy, log that and exit 0: nothing to do.
 previous=""
+if [ -L "$DEPLOY_HOME/current" ]; then
+  previous=$(basename "$(readlink "$DEPLOY_HOME/current")")
+fi
+log "deploy $VERSION (previous: ${previous:-none})"
+if [ "$previous" = "$VERSION" ] && healthy; then
+  log "$VERSION is already live and healthy, nothing to do"
+  exit 0
+fi
 
 # ---------- Block 3: copy the new version into releases/, safely ----------
 # TODO: only if "$DEST" does not exist yet: log "copying ...", copy "$SRC" to "$TMP" (cp -r),
 #       then rename "$TMP" to "$DEST" (mv). A rename is instant, so nobody ever sees a half-copied folder.
+if [ ! -d "$DEST" ]; then
+  log "copying $VERSION to releases/"
+  cp -r "$SRC" "$TMP"
+  mv "$TMP" "$DEST"
+else
+  log "$VERSION is already in releases/, no copy needed"
+fi
 
 # ---------- Block 4: switch to the new version ----------
 # TODO: log "switching current -> $VERSION", then call:  switch_to "$VERSION"
+log "switching current -> $VERSION"
+switch_to "$VERSION"
 
 # ---------- Block 5: check the new version, and roll back if it is sick ----------
 # TODO: if healthy, log that the health check passed.
 #       Otherwise: log that it FAILED and that you roll back; if "$previous" is not empty,
 #       switch_to "$previous" and log the result; then exit 1 (the deploy failed).
 #       The word "roll" must appear in what you log (for example "rolling back").
-
+if healthy; then
+  log "health check passed: $VERSION is live"
+else
+  log "health check FAILED for $VERSION, rolling back"
+  if [ -n "$previous" ]; then
+    switch_to "$previous"
+    log "rolled back to $previous"
+  else
+    log "no previous version to roll back to"
+  fi
+  exit 1
+fi
 # ---------- Block 6: keep only the newest $KEEP releases ----------
 # TODO: list the release folders newest first:   ls -1t "$DEPLOY_HOME/releases"    (the temporary .tmp- folder starts with a dot, so ls does not list it)
 #       skip the first $KEEP lines:               ... | tail -n +$((KEEP + 1))
 #       and delete each remaining one with rm -rf, EXCEPT the one "current" points at. Log each deletion.
 #       Finish with a log line like: deploy of v1.1.0 finished
+current=$(basename "$(readlink "$DEPLOY_HOME/current")")
+ls -1t "$DEPLOY_HOME/releases" | tail -n +$((KEEP + 1)) | while read -r old; do
+  [ "$old" = "$current" ] && continue
+  log "pruning old release $old"
+  rm -rf "${DEPLOY_HOME:?}/releases/$old"
+done
+log "deploy of $VERSION finished"
